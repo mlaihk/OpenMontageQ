@@ -35,7 +35,6 @@ HEYGEN_PROVIDERS = {
 
 QUANTO_INT8_CONFIG = {"method": "quanto", "weights": "qint8"}
 QUANTO_INT4_CONFIG = {"method": "quanto", "weights": "qint4"}
-QUANTO_FP8_CONFIG = {"method": "quanto", "weights": "float8"}
 
 
 def _quant_vram_multiplier(quant_config: dict | None) -> float:
@@ -48,7 +47,7 @@ def _quant_vram_multiplier(quant_config: dict | None) -> float:
         load_in = quant_config.get("load_in", "4bit")
         return 0.2 if load_in == "4bit" else 0.4
     if method == "quanto":
-        return {"float8": 0.75, "qint8": 0.5, "qint4": 0.3}.get(weights, 0.35)
+        return {"qint8": 0.5, "qint4": 0.3}.get(weights, 0.35)
     return 1.0
 
 
@@ -61,7 +60,7 @@ def _quant_suffix(quant_config: dict | None) -> str:
     if method == "bitsandbytes":
         return f" ({'4b' if weights == '4bit' else '8b'} bnb)"
     method_abbr = {"quanto": "q", "bitsandbytes": "bnb"}.get(method, "q")
-    weight_abbr = {"float8": "fp8", "qint8": "int8", "qint4": "int4", "4bit": "4b", "8bit": "8b"}.get(weights, weights)
+    weight_abbr = {"qint8": "int8", "qint4": "int4", "4bit": "4b", "8bit": "8b"}.get(weights, weights)
     return f" ({method_abbr}{weight_abbr})"
 
 

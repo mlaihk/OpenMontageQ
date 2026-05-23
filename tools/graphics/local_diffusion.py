@@ -38,11 +38,10 @@ QUANTIZED_MODELS = {
 
 def _apply_quanto(pipe, weight_level: str = "qint4"):
     """Apply quanto quantization to a loaded SD pipeline."""
-    import torch
-    from optimum.quanto import quantize
+    from optimum.quanto import quantize, qint4, qint8
 
-    weight_map = {"qint4": torch.qint4, "qint8": torch.qint8, "float8": torch.float8}
-    weight_dtype = weight_map.get(weight_level, torch.qint4)
+    weight_map = {"qint4": qint4, "qint8": qint8}
+    weight_dtype = weight_map.get(weight_level, qint4)
 
     for comp_name in ["unet", "text_encoder"]:
         comp = getattr(pipe, comp_name, None)
@@ -118,7 +117,7 @@ class LocalDiffusion(BaseTool):
             },
             "quant_level": {
                 "type": "string",
-                "enum": ["int4", "int8", "float8"],
+                "enum": ["int4", "int8"],
                 "default": "int4",
                 "description": "Quantization level (quanto). int4 = 4x VRAM reduction.",
             },
