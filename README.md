@@ -4,7 +4,7 @@
 
 <h1 align="center">OpenMontage</h1>
 
-<p align="center"><strong>The first open-source, agentic video production system.</strong></p>
+<p align="center"><strong>The first open-source, agentic video production system.</strong><br><em>OpenMontageQ — Quantization-enhanced fork for ROCm/CUDA with 4x VRAM reduction.</em></p>
 
 <p align="center">
   <a href="#start-from-a-video-you-already-love">Paste A Video</a> &nbsp;·&nbsp;

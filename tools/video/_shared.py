@@ -1,4 +1,5 @@
-"""Shared helpers for provider-specific video generation tools."""
+"""Shared helpers for provider-specific video generation tools.
+OpenMontageQ — extends with quantized model support (quanto, bitsandbytes)."""
 
 from __future__ import annotations
 
@@ -23,14 +24,84 @@ HEYGEN_PROVIDERS = {
     "sora_v2": {"name": "Sora v2", "quality": "high", "speed": "slow"},
     "sora_v2_pro": {"name": "Sora v2 Pro", "quality": "highest", "speed": "slow"},
     "runway_gen4": {"name": "Runway Gen-4", "quality": "high", "speed": "medium"},
-    # NOTE: HeyGen's `seedance_lite` / `seedance_pro` provider strings map to
-    # Seedance 1.x. Seedance 2.0 on HeyGen is exposed through Video Agent and
-    # Avatar Shots endpoints, NOT via the workflow provider parameter. For 2.0
-    # access today, use `seedance_video` (fal.ai) or `seedance_replicate`.
     "seedance_lite": {"name": "Seedance Lite (1.x)", "quality": "medium", "speed": "fast"},
     "seedance_pro": {"name": "Seedance Pro (1.x)", "quality": "high", "speed": "medium"},
     "ltx_distilled": {"name": "LTX Distilled", "quality": "low", "speed": "fastest"},
 }
+
+# ---------------------------------------------------------------------------
+# Quantization helpers — core new capability in OpenMontageQ
+# ---------------------------------------------------------------------------
+
+QUANTO_INT8_CONFIG = {"method": "quanto", "weights": "qint8"}
+QUANTO_INT4_CONFIG = {"method": "quanto", "weights": "qint4"}
+QUANTO_FP8_CONFIG = {"method": "quanto", "weights": "float8"}
+
+
+def _quant_vram_multiplier(quant_config: dict | None) -> float:
+    """Rough VRAM multiplier for a given quant config relative to bf16."""
+    if quant_config is None:
+        return 1.0
+    method = quant_config.get("method", "")
+    weights = quant_config.get("weights", "")
+    if method == "bitsandbytes":
+        load_in = quant_config.get("load_in", "4bit")
+        return 0.2 if load_in == "4bit" else 0.4
+    if method == "quanto":
+        return {"float8": 0.75, "qint8": 0.5, "qint4": 0.3}.get(weights, 0.35)
+    return 1.0
+
+
+def _quant_suffix(quant_config: dict | None) -> str:
+    """Short suffix for model variant names."""
+    if quant_config is None:
+        return ""
+    weights = quant_config.get("weights", quant_config.get("load_in", ""))
+    method = quant_config.get("method", "")
+    if method == "bitsandbytes":
+        return f" ({'4b' if weights == '4bit' else '8b'} bnb)"
+    method_abbr = {"quanto": "q", "bitsandbytes": "bnb"}.get(method, "q")
+    weight_abbr = {"float8": "fp8", "qint8": "int8", "qint4": "int4", "4bit": "4b", "8bit": "8b"}.get(weights, weights)
+    return f" ({method_abbr}{weight_abbr})"
+
+
+def build_quantized_variants(base_variants: dict, params_key: str = "params") -> dict:
+    """Extend a variant table with quantized editions.
+
+    For each variant with >= 5B params, creates int8 and int4 quanto versions.
+    For variants < 5B or <=3B, creates just int4 (less benefit from int8).
+    """
+    import copy
+
+    QUANT_PROFILES = [
+        ("quanto_int8", QUANTO_INT8_CONFIG, lambda p: p >= 5),
+        ("quanto_int4", QUANTO_INT4_CONFIG, lambda _p: True),
+    ]
+    variants = dict(base_variants)
+    keys = list(variants.keys())
+
+    for key in keys:
+        meta = variants[key]
+        params_b = meta.get(params_key, 5)
+
+        for suffix, qconfig, eligible in QUANT_PROFILES:
+            if not eligible(params_b):
+                continue
+
+            qkey = f"{key}-{suffix}"
+            qmeta = copy.deepcopy(meta)
+            qmeta["name"] = f"{meta['name']}{_quant_suffix(qconfig)}"
+            qmeta["quant_method"] = qconfig["method"]
+            qmeta["quant_config"] = qconfig
+            qmeta["vram_mb"] = int(meta["vram_mb"] * _quant_vram_multiplier(qconfig))
+            variants[qkey] = qmeta
+
+    return variants
+
+
+# ---------------------------------------------------------------------------
+# Model variant tables — base + auto-generated quantized entries
+# ---------------------------------------------------------------------------
 
 WAN_VARIANTS = {
     "wan2.1-1.3b": {
@@ -39,6 +110,7 @@ WAN_VARIANTS = {
         "hf_i2v_id": "Wan-AI/Wan2.1-I2V-14B-480P-Diffusers",
         "pipeline_class": "WanPipeline",
         "vram_mb": 8000,
+        "params": 1.3,
         "quality": "high",
         "speed": "medium",
         "t2v": True,
@@ -55,6 +127,7 @@ WAN_VARIANTS = {
         "hf_i2v_id": "Wan-AI/Wan2.1-I2V-14B-480P-Diffusers",
         "pipeline_class": "WanPipeline",
         "vram_mb": 24000,
+        "params": 14,
         "quality": "highest",
         "speed": "slow",
         "t2v": True,
@@ -66,6 +139,7 @@ WAN_VARIANTS = {
         "fps": 16,
     },
 }
+WAN_VARIANTS = build_quantized_variants(WAN_VARIANTS)
 
 HUNYUAN_VARIANTS = {
     "hunyuan-1.5": {
@@ -73,6 +147,7 @@ HUNYUAN_VARIANTS = {
         "hf_id": "tencent/HunyuanVideo-1.5",
         "pipeline_class": "HunyuanVideoPipeline",
         "vram_mb": 14000,
+        "params": 8.3,
         "quality": "high",
         "speed": "medium",
         "t2v": True,
@@ -84,6 +159,7 @@ HUNYUAN_VARIANTS = {
         "fps": 24,
     },
 }
+HUNYUAN_VARIANTS = build_quantized_variants(HUNYUAN_VARIANTS)
 
 LTX_LOCAL_VARIANTS = {
     "ltx2-local": {
@@ -91,6 +167,7 @@ LTX_LOCAL_VARIANTS = {
         "hf_id": "Lightricks/LTX-2",
         "pipeline_class": "LTXPipeline",
         "vram_mb": 12000,
+        "params": 9,
         "quality": "high",
         "speed": "medium",
         "t2v": True,
@@ -102,6 +179,7 @@ LTX_LOCAL_VARIANTS = {
         "fps": 24,
     },
 }
+LTX_LOCAL_VARIANTS = build_quantized_variants(LTX_LOCAL_VARIANTS)
 
 COGVIDEO_VARIANTS = {
     "cogvideo-5b": {
@@ -109,6 +187,7 @@ COGVIDEO_VARIANTS = {
         "hf_id": "THUDM/CogVideoX-5b",
         "pipeline_class": "CogVideoXPipeline",
         "vram_mb": 12000,
+        "params": 5,
         "quality": "medium",
         "speed": "medium",
         "t2v": True,
@@ -124,6 +203,7 @@ COGVIDEO_VARIANTS = {
         "hf_id": "THUDM/CogVideoX-2b",
         "pipeline_class": "CogVideoXPipeline",
         "vram_mb": 6000,
+        "params": 2,
         "quality": "medium",
         "speed": "fast",
         "t2v": True,
@@ -135,6 +215,7 @@ COGVIDEO_VARIANTS = {
         "fps": 8,
     },
 }
+COGVIDEO_VARIANTS = build_quantized_variants(COGVIDEO_VARIANTS)
 
 LTX2_FRAME_COUNTS = {
     "1s": 25,
@@ -167,7 +248,11 @@ def local_install_instructions() -> str:
         "Enable local video generation and install the diffusers stack:\n"
         "  set VIDEO_GEN_LOCAL_ENABLED=true\n"
         "  pip install diffusers transformers accelerate torch pillow requests\n"
-        "Use a GPU with the VRAM profile listed on the selected tool."
+        "Use a GPU with the VRAM profile listed on the selected tool.\n"
+        "For quantized models (4-bit/8-bit) add:\n"
+        "  pip install optimum-quanto   # Default quant backend, ROCm-compatible\n"
+        "  # Optional - bigger compression:\n"
+        "  pip install bitsandbytes      # CUDA + ROCm with BNB_ROCM=1"
     )
 
 
@@ -189,7 +274,49 @@ def estimate_local_runtime(speed: str) -> float:
     return {"fast": 120.0, "medium": 240.0, "slow": 600.0}.get(speed, 240.0)
 
 
-def load_diffusers_pipeline(pipeline_class: str, model_id: str, enable_offload: bool):
+def _resolve_device() -> str:
+    """Return the default torch device string, abstracting CUDA/ROCm."""
+    import torch
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def _apply_quantization(pipeline, quant_method: str, quant_config: dict):
+    """Apply quantization to a loaded pipeline.
+
+    Supports:
+    - "quanto": post-load weight quantization (pure PyTorch, ROCm-compatible)
+    - "bitsandbytes": load-time quantization via transformers BitsAndBytesConfig
+    """
+    import torch
+
+    if quant_method == "quanto":
+        from optimum.quanto import quantize
+
+        weight_map = {"qint4": torch.qint4, "qint8": torch.qint8, "float8": torch.float8}
+        weight_dtype = weight_map.get(quant_config.get("weights", "qint4"), torch.qint4)
+
+        for component_name in ["transformer", "text_encoder", "prior"]:
+            comp = getattr(pipeline, component_name, None)
+            if comp is not None:
+                try:
+                    quantize(comp, weights=weight_dtype)
+                except Exception as exc:
+                    print(f"[quant] Skipped {component_name}: {exc}")
+
+    elif quant_method == "bitsandbytes":
+        print("[quant] bitsandbytes requires load-time quantization. Skipping post-hoc.")
+
+    return pipeline
+
+
+def load_diffusers_pipeline(
+    pipeline_class: str,
+    model_id: str,
+    enable_offload: bool,
+    *,
+    quant_method: str | None = None,
+    quant_config: dict | None = None,
+):
     import diffusers
     import torch
 
@@ -201,19 +328,45 @@ def load_diffusers_pipeline(pipeline_class: str, model_id: str, enable_offload: 
     }
     pipeline_name = pipeline_map.get(pipeline_class, pipeline_class)
     pipeline_class_obj = getattr(diffusers, pipeline_name)
-    dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-    pipeline = pipeline_class_obj.from_pretrained(model_id, torch_dtype=dtype)
+    device = _resolve_device()
 
-    if enable_offload:
-        pipeline.enable_model_cpu_offload()
+    if quant_method == "bitsandbytes":
+        from transformers import BitsAndBytesConfig
+
+        load_kwargs: dict[str, Any] = {
+            "load_in_4bit": quant_config.get("load_in") == "4bit",
+            "bnb_4bit_compute_dtype": torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
+            "bnb_4bit_use_double_quant": True,
+            "bnb_4bit_quant_type": "nf4",
+        }
+        if load_kwargs["load_in_4bit"]:
+            bnb_config = BitsAndBytesConfig(**load_kwargs)
+            pipeline = pipeline_class_obj.from_pretrained(
+                model_id, quantization_config=bnb_config, device_map="auto",
+            )
+        else:
+            bnb_config = BitsAndBytesConfig(load_in_8bit=True)
+            pipeline = pipeline_class_obj.from_pretrained(
+                model_id, quantization_config=bnb_config, device_map="auto",
+            )
     else:
-        pipeline = pipeline.to("cuda")
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        pipeline = pipeline_class_obj.from_pretrained(model_id, torch_dtype=dtype)
+
+        if enable_offload:
+            pipeline.enable_model_cpu_offload()
+        else:
+            pipeline = pipeline.to(device)
+
+        if quant_method == "quanto":
+            pipeline = _apply_quantization(pipeline, quant_method, quant_config or {})
 
     if hasattr(pipeline, "vae") and pipeline.vae is not None:
         if hasattr(pipeline.vae, "enable_tiling"):
             pipeline.vae.enable_tiling()
         if hasattr(pipeline.vae, "enable_slicing"):
             pipeline.vae.enable_slicing()
+
     return pipeline
 
 
@@ -263,6 +416,8 @@ def generate_local_video(
     operation = inputs.get("operation", "text_to_video")
     seed = inputs.get("seed")
     enable_offload = inputs.get("enable_model_offload", True)
+    if meta.get("quant_method"):
+        enable_offload = False
 
     if operation == "image_to_video" and not meta.get("i2v"):
         return ToolResult(
@@ -275,7 +430,13 @@ def generate_local_video(
     num_frames = inputs.get("num_frames", meta["default_num_frames"])
     fps = meta["fps"]
     model_id = meta.get("hf_i2v_id") if operation == "image_to_video" and meta.get("hf_i2v_id") else meta["hf_id"]
-    pipeline = load_diffusers_pipeline(meta["pipeline_class"], model_id, enable_offload)
+    pipeline = load_diffusers_pipeline(
+        meta["pipeline_class"],
+        model_id,
+        enable_offload,
+        quant_method=meta.get("quant_method"),
+        quant_config=meta.get("quant_config"),
+    )
 
     generation_args: dict[str, Any] = {
         "prompt": prompt,
@@ -319,6 +480,7 @@ def generate_local_video(
             "output": str(output_path),
             "format": "mp4",
             "license": meta["license"],
+            "quant_method": meta.get("quant_method"),
             **probe_output(output_path),
         },
         artifacts=[str(output_path)],
@@ -360,7 +522,6 @@ def poll_heygen(execution_id: str, api_key: str, timeout: int = 600) -> str:
 
 
 def upload_image_fal(image_path: str) -> str:
-    """Upload a local image to fal.ai storage and return a public URL."""
     import requests
 
     api_key = os.environ.get("FAL_KEY") or os.environ.get("FAL_AI_API_KEY")
@@ -376,7 +537,6 @@ def upload_image_fal(image_path: str) -> str:
         suffix.lstrip("."), "image/png"
     )
 
-    # Initiate upload
     init_resp = requests.post(
         "https://rest.alpha.fal.ai/storage/upload/initiate",
         headers={"Authorization": f"Key {api_key}", "Content-Type": "application/json"},
@@ -386,7 +546,6 @@ def upload_image_fal(image_path: str) -> str:
     init_resp.raise_for_status()
     data = init_resp.json()
 
-    # Upload file content
     put_resp = requests.put(
         data["upload_url"],
         headers={"Content-Type": content_type},
@@ -399,17 +558,12 @@ def upload_image_fal(image_path: str) -> str:
 
 
 def upload_image_heygen(image_path: str, api_key: str) -> str:
-    """Upload a local image to HeyGen and return a public URL.
-
-    Tries the v2 presigned-upload endpoint first, falls back to fal.ai storage.
-    """
     import requests
 
     path = Path(image_path)
     if not path.exists():
         raise FileNotFoundError(f"Image not found: {image_path}")
 
-    # Try HeyGen v2 presigned upload
     try:
         resp = requests.post(
             "https://api.heygen.com/v2/assets/upload",
@@ -433,7 +587,6 @@ def upload_image_heygen(image_path: str, api_key: str) -> str:
     except Exception:
         pass
 
-    # Fallback to fal.ai storage upload
     return upload_image_fal(image_path)
 
 

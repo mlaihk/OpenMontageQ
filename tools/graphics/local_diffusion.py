@@ -1,4 +1,5 @@
-"""Local Stable Diffusion image generation via diffusers."""
+"""Local Stable Diffusion image generation via diffusers.
+OpenMontageQ — extends with quantized model support (quanto, bitsandbytes)."""
 
 from __future__ import annotations
 
@@ -19,10 +20,44 @@ from tools.base_tool import (
     ToolTier,
 )
 
+QUANTIZED_MODELS = {
+    "stabilityai/stable-diffusion-2-1-base": {
+        "name": "Stable Diffusion 2.1 Base",
+        "vram_mb_full": 4000,
+    },
+    "dreamshaper-8-inpainting": {
+        "name": "DreamShaper 8 Inpainting",
+        "vram_mb_full": 5000,
+    },
+    "segmind/SD1.4-Turbo": {
+        "name": "SD1.4 Turbo", 
+        "vram_mb_full": 3000,
+    },
+}
+
+
+def _apply_quanto(pipe, weight_level: str = "qint4"):
+    """Apply quanto quantization to a loaded SD pipeline."""
+    import torch
+    from optimum.quanto import quantize
+
+    weight_map = {"qint4": torch.qint4, "qint8": torch.qint8, "float8": torch.float8}
+    weight_dtype = weight_map.get(weight_level, torch.qint4)
+
+    for comp_name in ["unet", "text_encoder"]:
+        comp = getattr(pipe, comp_name, None)
+        if comp is not None:
+            try:
+                quantize(comp, weights=weight_dtype)
+            except Exception as exc:
+                print(f"[quant] Skipped {comp_name}: {exc}")
+
+    return pipe
+
 
 class LocalDiffusion(BaseTool):
     name = "local_diffusion"
-    version = "0.1.0"
+    version = "0.2.0"
     tier = ToolTier.GENERATE
     capability = "image_generation"
     provider = "local_diffusion"
@@ -34,7 +69,10 @@ class LocalDiffusion(BaseTool):
     dependencies = []  # checked dynamically
     install_instructions = (
         "Install diffusers for local Stable Diffusion:\n"
-        "  pip install diffusers transformers accelerate torch"
+        "  pip install diffusers transformers accelerate torch\n"
+        "For quantized models:\n"
+        "  pip install optimum-quanto   # ROCm-compatible quantization\n"
+        "  pip install bitsandbytes      # Optional, bigger savings"
     )
     agent_skills = []
 
@@ -44,6 +82,7 @@ class LocalDiffusion(BaseTool):
         "seed": True,
         "offline": True,
         "custom_size": True,
+        "quantized": True,
     }
     best_for = [
         "offline/air-gapped generation",
@@ -71,6 +110,18 @@ class LocalDiffusion(BaseTool):
             "num_inference_steps": {"type": "integer", "default": 30},
             "guidance_scale": {"type": "number", "default": 7.5},
             "output_path": {"type": "string"},
+            "quant_method": {
+                "type": "string",
+                "enum": ["none", "quanto", "bitsandbytes"],
+                "default": "none",
+                "description": "Quantization method. 'quanto' works on CUDA and ROCm.",
+            },
+            "quant_level": {
+                "type": "string",
+                "enum": ["int4", "int8", "float8"],
+                "default": "int4",
+                "description": "Quantization level (quanto). int4 = 4x VRAM reduction.",
+            },
         },
     }
 
@@ -93,7 +144,7 @@ class LocalDiffusion(BaseTool):
         return 0.0
 
     def estimate_runtime(self, inputs: dict[str, Any]) -> float:
-        return 30.0  # ~30s on a mid-range GPU
+        return 30.0
 
     def execute(self, inputs: dict[str, Any]) -> ToolResult:
         if self.get_status() != ToolStatus.AVAILABLE:
@@ -114,13 +165,36 @@ class LocalDiffusion(BaseTool):
         model_id = inputs.get("model", "stabilityai/stable-diffusion-2-1-base")
         steps = inputs.get("num_inference_steps", 30)
         guidance = inputs.get("guidance_scale", 7.5)
+        quant_method = inputs.get("quant_method", "none")
+        quant_level = inputs.get("quant_level", "int4")
 
         try:
             device = "cuda" if torch.cuda.is_available() else "cpu"
             dtype = torch.float16 if device == "cuda" else torch.float32
 
-            pipe = StableDiffusionPipeline.from_pretrained(model_id, torch_dtype=dtype)
-            pipe = pipe.to(device)
+            if quant_method == "bitsandbytes":
+                from transformers import BitsAndBytesConfig
+
+                load_in_4bit = quant_level == "int4"
+                bnb_config = BitsAndBytesConfig(
+                    load_in_4bit=load_in_4bit,
+                    load_in_8bit=not load_in_4bit,
+                    bnb_4bit_compute_dtype=dtype,
+                    bnb_4bit_use_double_quant=True,
+                    bnb_4bit_quant_type="nf4",
+                )
+                pipe = StableDiffusionPipeline.from_pretrained(
+                    model_id,
+                    quantization_config=bnb_config,
+                    device_map="auto",
+                    torch_dtype=dtype,
+                )
+            else:
+                pipe = StableDiffusionPipeline.from_pretrained(model_id, torch_dtype=dtype)
+                pipe = pipe.to(device)
+
+                if quant_method == "quanto":
+                    pipe = _apply_quanto(pipe, quant_level)
 
             generator = None
             if seed is not None:
@@ -150,6 +224,8 @@ class LocalDiffusion(BaseTool):
                 "model": model_id,
                 "prompt": prompt,
                 "output": str(output_path),
+                "quant_method": quant_method if quant_method != "none" else None,
+                "quant_level": quant_level if quant_method != "none" else None,
             },
             artifacts=[str(output_path)],
             cost_usd=0.0,

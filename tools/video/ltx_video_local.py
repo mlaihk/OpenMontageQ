@@ -55,7 +55,7 @@ class LTXVideoLocal(BaseTool):
         "properties": {
             "prompt": {"type": "string"},
             "operation": {"type": "string", "enum": ["text_to_video", "image_to_video"], "default": "text_to_video"},
-            "model_variant": {"type": "string", "enum": ["ltx2-local"], "default": "ltx2-local"},
+            "model_variant": {"type": "string", "enum": sorted(LTX_LOCAL_VARIANTS), "default": "ltx2-local"},
             "reference_image_url": {"type": "string"},
             "reference_image_path": {"type": "string"},
             "width": {"type": "integer"},

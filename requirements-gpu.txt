@@ -1,5 +1,18 @@
-# OpenMontage - GPU Dependencies
+# OpenMontageQ - GPU Dependencies (CUDA + ROCm)
 # Install these in addition to requirements.txt when GPU is available
+# ROCm users: replace torch index-url as needed
+
 torch>=2.0
 torchaudio>=2.0
 torchvision>=0.15
+
+# Local video generation (Hunyuan, Wan, LTX, CogVideo)
+diffusers>=0.30
+transformers>=4.40
+accelerate>=0.30
+
+# Quantized model support — choose one or both:
+#   optimum-quanto: pure PyTorch, works on CUDA and ROCm natively. Default choice.
+#   bitsandbytes:  optional, bigger VRAM savings, needs BNB_ROCM=1 on ROCm
+optimum-quanto>=0.2.0
+# bitsandbytes>=0.45.0

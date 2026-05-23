@@ -1,42 +1,52 @@
-.PHONY: setup install install-dev install-gpu test test-contracts lint clean preflight demo demo-list hyperframes-doctor hyperframes-warm
+.PHONY: setup install install-dev install-gpu install-quanto install-bnb test test-contracts lint clean preflight demo demo-list hyperframes-doctor hyperframes-warm
 
 # ---- One-command setup ----
 
+PIP := pip3.12
+BREAK := --break-system-packages
+
 setup:
+	@echo "==> OpenMontageQ — Quantization-enhanced fork"
 	@echo "==> Installing Python dependencies..."
-	pip install -r requirements.txt
+	$(PIP) install $(BREAK) -r requirements.txt
 	@echo ""
 	@echo "==> Installing Remotion composer..."
 	cd remotion-composer && npm install
 	@echo ""
 	@echo "==> Installing free offline TTS (Piper)..."
-	pip install piper-tts || echo "  [skip] piper-tts install failed — TTS will use cloud providers instead"
+	$(PIP) install $(BREAK) piper-tts || echo "  [skip] piper-tts install failed — TTS will use cloud providers instead"
 	@echo ""
 	@echo "==> Installing HyperFrames runtime (cache-warm via npx)..."
-	@echo "    Pulls the 'hyperframes' npm package into the local npx cache so the"
-	@echo "    first render doesn't pay a 30-60s cold-fetch penalty. ~20MB of disk."
 	@npx --yes hyperframes --version >/dev/null 2>&1 && echo "    HyperFrames CLI cached (npx)" || echo "  [skip] HyperFrames cache-warm failed — offline or npm unavailable; first render will fetch on demand"
-	@python -c "from tools.video.hyperframes_compose import HyperFramesCompose; HyperFramesCompose._npm_resolve_cache=None; c=HyperFramesCompose()._runtime_check(); print(f'    HyperFrames runtime_available={c[\"runtime_available\"]}, npm={c.get(\"npm_package_version\") or c.get(\"npm_resolve_error\")}'); [print(f'    note: {r}') for r in c['reasons']]" || echo "  [skip] HyperFrames check failed — runtime can be set up later"
+	@python -c "from tools.video.hyperframes_compose import HyperFramesCompose; HyperFramesCompose._npm_resolve_cache=None; c=HyperFramesCompose()._runtime_check(); print(f'    HyperFrames runtime_available={c["runtime_available"]}, npm={c.get("npm_package_version") or c.get("npm_resolve_error")}'); [print(f'    note: {r}') for r in c['reasons']]" || echo "  [skip] HyperFrames check failed — runtime can be set up later"
 	@echo ""
 	python -c "import shutil, os; e=os.path.exists('.env'); shutil.copy('.env.example','.env') if not e else None; print('==> Created .env from .env.example — add your API keys there.' if not e else '==> .env already exists — skipping.')"
 	@echo ""
 	@echo "Done! Open this project in your AI coding assistant and start creating."
+	@echo "  Required: run 'make install-quanto' for local quantized model support."
 	@echo "  Optional: add API keys to .env to unlock cloud providers."
-	@echo "  Optional: run 'make install-gpu' if you have an NVIDIA GPU."
+	@echo "  Optional: 'make install-gpu' for full GPU stack (diffusers + quanto + torch)."
+	@echo "  Optional: 'make install-bnb' for bitsandbytes (extra VRAM savings)."
 	@echo "  Optional: run 'make hyperframes-doctor' to fully validate the HyperFrames runtime."
-	@echo "  Optional: run 'make hyperframes-warm' anytime to refresh the npx cache to the latest hyperframes version."
+	@echo "  Optional: run 'make hyperframes-warm' anytime to refresh the npx cache."
 
 # ---- Individual installs ----
 
 install:
-	pip install -r requirements.txt
+	$(PIP) install $(BREAK) -r requirements.txt
 
 install-dev:
-	pip install -r requirements-dev.txt
+	$(PIP) install $(BREAK) -r requirements-dev.txt
 
 install-gpu:
-	pip install -r requirements-gpu.txt
-	pip install diffusers transformers accelerate
+	$(PIP) install $(BREAK) -r requirements-gpu.txt
+	$(PIP) install $(BREAK) diffusers transformers accelerate optimum-quanto
+
+install-quanto:
+	$(PIP) install $(BREAK) optimum-quanto
+
+install-bnb:
+	$(PIP) install $(BREAK) bitsandbytes
 
 # ---- Testing ----
 
