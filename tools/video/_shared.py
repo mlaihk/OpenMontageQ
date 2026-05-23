@@ -290,10 +290,10 @@ def _apply_quantization(pipeline, quant_method: str, quant_config: dict):
     import torch
 
     if quant_method == "quanto":
-        from optimum.quanto import quantize
+        from optimum.quanto import quantize, qint4, qint8
 
-        weight_map = {"qint4": torch.qint4, "qint8": torch.qint8, "float8": torch.float8}
-        weight_dtype = weight_map.get(quant_config.get("weights", "qint4"), torch.qint4)
+        weight_map = {"qint4": qint4, "qint8": qint8}
+        weight_dtype = weight_map.get(quant_config.get("weights", "qint4"), qint4)
 
         for component_name in ["transformer", "text_encoder", "prior"]:
             comp = getattr(pipeline, component_name, None)
